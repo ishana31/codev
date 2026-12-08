@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from codev.config.schema import ProjectConfig
-from codev.integrations.jira import JiraTicket
 from codev.intelligence.codegraph import CodeGraph
+
+if TYPE_CHECKING:
+    from codev.integrations.jira import JiraTicket
 
 PATH_TOKEN_RE = re.compile(r"\b(?:[A-Za-z0-9_\-]+/)+[A-Za-z0-9_\-\.]+\.[A-Za-z0-9]+\b")
 REPO_URL_RE = re.compile(r"github\.com/([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)", re.IGNORECASE)
