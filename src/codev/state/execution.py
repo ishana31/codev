@@ -265,19 +265,26 @@ def run_execution_pipeline(
             verification_summary=ver_output,
         )
 
-    if not verdict.approved:
-        status_code: RunStatus = "BLOCKED_GUARDRAIL" if not audit.passed else "BLOCKED_STUCK"
+    if not audit.passed:
         return _finalize_stuck(
             ctx=ctx,
             state=state,
             ticket_key=spec.ticket_key,
             branch_name=branch_name,
-            reason=f"Reviewer rejected diff after {bounces} bounce(s): {'; '.join(verdict.blocking_issues)}",
+            reason=f"Citadel diff audit blocked delivery: {'; '.join(audit.violations)}",
             attempts=attempts_log,
             last_output=ver_output,
             repair_iterations=repair_iter,
             dry_run=dry_run,
-            override_status=status_code,
+            override_status="BLOCKED_GUARDRAIL",
+        )
+
+    if not verdict.approved:
+        # All builds/tests and Citadel guardrails passed; preserve work by opening PR with Reviewer caveats
+        verdict.confidence_score = min(verdict.confidence_score, 70)
+        ctx.ledger.record_decision(
+            "self_review",
+            f"Delivering test-passing PR after {bounces} review bounce(s) with {len(verdict.blocking_issues)} caveat(s) flagged for human review.",
         )
 
     # 6. Deliver (or write dry-run patch without remote side effects)

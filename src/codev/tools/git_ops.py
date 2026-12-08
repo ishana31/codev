@@ -72,7 +72,14 @@ class GitWorkspace:
 
     def changed_files_and_diff(self) -> tuple[list[str], str]:
         """Return modified/untracked non-artifact files and full unified diff against HEAD."""
-        status_out = self._git("status", "--porcelain", check=False).stdout
+        status_out = self._git(
+            "-c",
+            "core.fileMode=false",
+            "status",
+            "--porcelain",
+            "-uall",
+            check=False,
+        ).stdout
         changed: list[str] = []
         untracked: list[str] = []
 
@@ -90,7 +97,16 @@ class GitWorkspace:
             if xy == "??":
                 untracked.append(norm)
 
-        tracked_diff = self._git("diff", "HEAD", "--", ".", f":(exclude){self.artifacts_prefix}", check=False).stdout
+        tracked_diff = self._git(
+            "-c",
+            "core.fileMode=false",
+            "diff",
+            "HEAD",
+            "--",
+            ".",
+            f":(exclude){self.artifacts_prefix}",
+            check=False,
+        ).stdout
         extra_diffs: list[str] = []
         for ufile in untracked:
             abs_u = self.repo_root / ufile

@@ -40,12 +40,21 @@ def compose_pr_body(
     plan_steps = "\n".join(
         f"- **`{fc.path}`** ({fc.action}): {fc.rationale}" for fc in plan.files_to_change
     )
+    caveats_section = ""
+    if not verdict.approved and verdict.blocking_issues:
+        caveats_md = "\n".join(f"- {issue}" for issue in verdict.blocking_issues)
+        caveats_section = (
+            f"## ⚠️ Self-Review Caveats for Human Reviewer\n"
+            f"Automated build, tests, and Citadel safety checks passed, though the AI Reviewer noted items for human inspection:\n"
+            f"{caveats_md}\n\n"
+        )
 
     return (
         f"## Summary\n"
         f"**Jira Ticket:** {ticket_link} — {spec.title}\n"
         f"**Self-Review Confidence:** **{verdict.confidence_score}/100**\n\n"
         f"{plan.summary.strip()}\n\n"
+        f"{caveats_section}"
         f"## Implementation Plan\n"
         f"{plan_steps}\n\n"
         f"## Files Changed ({len(changed_files)})\n"

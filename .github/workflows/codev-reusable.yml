@@ -115,8 +115,10 @@ jobs:
           fetch-depth: 150
           token: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
 
-      - name: Ensure build wrapper scripts are executable
-        run: chmod +x mvnw gradlew 2>/dev/null || true
+      - name: Ensure build wrapper scripts are executable without dirtying git fileMode
+        run: |
+          git config core.fileMode false
+          chmod +x mvnw gradlew 2>/dev/null || true
 
       - name: Set up Python 3.12 & uv
         uses: astral-sh/setup-uv@v4

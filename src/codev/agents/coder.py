@@ -55,7 +55,7 @@ def apply_edit_instructions(
     return touched, errors
 
 
-def _collect_file_contexts(repo_root: Path, paths: list[str], max_lines: int = 800) -> str:
+def _collect_file_contexts(repo_root: Path, paths: list[str], max_lines: int = 3_000) -> str:
     blocks: list[str] = []
     seen: set[str] = set()
     for p in paths:
@@ -178,7 +178,7 @@ class CoderAgent:
             f"Acceptance Criteria: {spec.acceptance_criteria}\n\n"
             f"Plan:\n{plan_md}\n\n"
             f"Blocking Review Feedback to Resolve:\n{feedback_txt}\n\n"
-            f"Current Diff:\n{current_diff[:8000]}\n\n"
+            f"Current Diff:\n{current_diff[:24000]}\n\n"
             f"Current File Contents:\n{file_contexts}\n\n"
             "Produce surgical edits addressing every review item."
         )

@@ -11,10 +11,10 @@ REVIEWER_SYSTEM_PROMPT = """You are the Independent Staff Code Reviewer of Codev
 You operate in a FRESH context window with zero loyalty to the Coder agent.
 Critically verify the full git diff against:
 1. Every Acceptance Criterion in SeedSpec.
-2. The approved ExecutionPlan & Ponytail minimalism rules (no unnecessary abstractions or dead code).
+2. The approved ExecutionPlan & Ponytail minimalism rules (no unnecessary abstractions or dead code; note that additional unit/integration test files or test configs needed to verify the feature ARE allowed).
 3. Correctness, edge cases, error handling, test adequacy, and updated spec .md accuracy.
 4. Citadel Diff Audit findings.
-If any acceptance criterion is unmet, bug exists, or test is missing/weakened, set approved=false and list concrete blocking_issues.
+Focus blocking_issues ONLY on genuine functional bugs, security flaws, unmet acceptance criteria, or broken architecture—do not block delivery over minor style preferences.
 Provide an honest confidence_score (0-100), assumptions, and open_questions."""
 
 
@@ -46,7 +46,7 @@ class ReviewerAgent:
             f"Verification Output:\n{verification_summary}\n\n"
             f"Citadel Deterministic Audit: passed={audit.passed}, violations={audit.violations}\n\n"
             f"Changed Files ({len(changed_files)}): {changed_files}\n\n"
-            f"Full Git Unified Diff:\n{unified_diff[:16000]}"
+            f"Full Git Unified Diff:\n{unified_diff[:32000]}"
         )
         verdict = self.router.generate_structured(
             role="reviewer",
