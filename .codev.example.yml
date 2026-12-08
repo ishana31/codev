@@ -36,7 +36,7 @@ toolchain:
 
 workflow:
   command_prefixes: ["/factory", "/codev"]
-  require_plan_approval: true            # Pause cleanly after plan.md until requester approves
+  require_plan_approval: false           # Run end-to-end in one job and include plan in PR (set true to pause)
   ambiguity_threshold: 0.35              # Above this, Ouroboros asks Socratic Jira questions & stops
   max_repair_iterations: 4               # Hard cap on build/lint/test repair iterations
   max_review_bounces: 2                  # Max Reviewer -> Coder bounce-backs

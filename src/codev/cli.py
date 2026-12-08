@@ -209,6 +209,7 @@ def cmd_handle_comment(
     comment_body: Annotated[str, typer.Option("--comment", help="Raw issue/PR comment text")],
     issue_number: Annotated[int, typer.Option("--issue-number", help="Issue or PR number")],
     is_pr: Annotated[bool, typer.Option("--is-pr", help="Whether comment was posted on a PR")] = False,
+    auto_approve: Annotated[bool, typer.Option("--auto-approve", help="Skip plan approval pause")] = False,
     actor: Annotated[str, typer.Option("--actor")] = "",
     github_repo: Annotated[str, typer.Option("--github-repo")] = "",
     ticket_hint: Annotated[str, typer.Option("--ticket-hint", help="Fallback ticket key from PR title/branch")] = "",
@@ -245,6 +246,7 @@ def cmd_handle_comment(
             raise typer.Exit(code=1)
         state = orch.start_run(
             resolved_ticket,
+            auto_approve_plan=auto_approve,
             trigger_actor=trig_actor,
             github_repo=gh_slug,
             trigger_issue_number=issue_number,

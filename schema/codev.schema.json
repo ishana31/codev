@@ -344,8 +344,8 @@
           "type": "array"
         },
         "require_plan_approval": {
-          "default": true,
-          "description": "Pause after writing plan.md until triggerer approves.",
+          "default": false,
+          "description": "If true, pause after writing plan.md until triggerer approves; false runs end-to-end in one job.",
           "title": "Require Plan Approval",
           "type": "boolean"
         },

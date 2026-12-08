@@ -17,7 +17,7 @@ from codev.tools import compress_agent_message, sieve_command_output
 def test_config_load_defaults_and_overrides(tmp_path: Path) -> None:
     default_cfg = CodevConfig.load(tmp_path)
     assert default_cfg.version == 1
-    assert default_cfg.workflow.require_plan_approval is True
+    assert default_cfg.workflow.require_plan_approval is False
     assert default_cfg.guardrails.allow_new_dependencies is False
 
     (tmp_path / ".codev.yml").write_text(

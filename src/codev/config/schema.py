@@ -100,8 +100,8 @@ class WorkflowConfig(BaseModel):
         description="Slash commands recognized in GitHub issue/PR comments.",
     )
     require_plan_approval: bool = Field(
-        default=True,
-        description="Pause after writing plan.md until triggerer approves.",
+        default=False,
+        description="If true, pause after writing plan.md until triggerer approves; false runs end-to-end in one job.",
     )
     ambiguity_threshold: float = Field(
         default=0.35,

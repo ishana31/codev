@@ -32,7 +32,7 @@ on:
         description: "Proceed past plan review gate without pausing"
         required: false
         type: boolean
-        default: false
+        default: true
       base_branch:
         description: "Target base branch for pull requests"
         required: false
@@ -65,6 +65,8 @@ on:
         default: "main"
     secrets:
       GEMINI_API_KEY:
+        required: false
+      GOOGLE_API_KEY:
         required: false
       JIRA_BASE_URL:
         required: true
@@ -143,7 +145,7 @@ jobs:
         if: steps.meta.outputs.ticket_key != '' && (inputs.mode == 'resume' || inputs.mode == 'comment')
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           TICKET_KEY: ${{ steps.meta.outputs.ticket_key }}
         run: |
           mkdir -p ".codev/runs/${TICKET_KEY}"
@@ -157,7 +159,7 @@ jobs:
 
       - name: Execute Codev Workflow
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
@@ -188,13 +190,16 @@ jobs:
           if [ "$MODE" = "comment" ]; then
             PR_FLAG=""
             if [ "$IS_PR" = "true" ]; then PR_FLAG="--is-pr"; fi
+            APPROVE_FLAG=""
+            if [ "$AUTO_APPROVE" = "true" ]; then APPROVE_FLAG="--auto-approve"; fi
             $CMD_PREFIX handle-comment \
               --comment "$COMMENT_BODY" \
               --issue-number "$ISSUE_NUMBER" \
               --actor "$ACTOR" \
               --github-repo "${{ github.repository }}" \
               --ticket-hint "$TICKET_KEY" \
-              $PR_FLAG
+              $PR_FLAG \
+              $APPROVE_FLAG
           elif [ "$MODE" = "resume" ]; then
             $CMD_PREFIX resume "$TICKET_KEY" \
               --action "$RESUME_ACTION" \
