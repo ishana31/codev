@@ -1,0 +1,26 @@
+name: Codev CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-typecheck-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --extra dev
+      - name: Run Ruff linter
+        run: uv run ruff check src tests
+      - name: Run Mypy typechecker
+        run: uv run mypy src
+      - name: Run Pytest suite
+        run: uv run pytest -v

@@ -1,0 +1,90 @@
+# Sample .codev.yml configuration for target repositories
+# All fields are optional; Codev auto-detects languages, test runners, linters, and formatters.
+
+version: 1
+
+project:
+  name: my-service
+  allowed_jira_projects: ["PROJ"]        # Hard-stops tickets from other Jira projects
+  required_components: []                # Optional Jira component allowlist
+  required_labels: []                    # Optional Jira label allowlist
+  repo_keywords: ["billing", "api"]      # Domain keywords grounding repo-ticket affinity
+  sibling_repos: ["mobile-ios-app"]      # Rejects tickets explicitly targeting sibling repos
+  repo_affinity_strict: true
+
+models:
+  provider: gemini                       # gemini | litellm | mock
+  temperature: 0.1
+  roles:
+    intake: gemini-3.5-flash-lite        # Fast structured triage & Ouroboros ambiguity scoring
+    planner: gemini-4-carbon             # Deep architectural reasoning + Ponytail YAGNI checks
+    coder: gemini-4-neon                 # High-precision code & test authoring + self-repair
+    reviewer: gemini-4-carbon            # Independent fresh-context diff reviewer
+  fallbacks:
+    - gemini-3.8-flash
+    - gemini-3.5-flash-lite
+
+toolchain:
+  language: auto                         # auto | python | typescript | javascript | go | rust | java
+  package_manager: auto                  # auto | uv | poetry | pip | pnpm | yarn | npm | cargo | go
+  build_cmd: auto                        # 'auto', explicit command, or null to skip
+  test_cmd: auto
+  lint_cmd: auto
+  format_cmd: auto
+  typecheck_cmd: auto
+  scip_index_path: index.scip            # Uses Tier 1 SCIP semantic index automatically if present
+
+workflow:
+  command_prefixes: ["/factory", "/codev"]
+  require_plan_approval: true            # Pause cleanly after plan.md until requester approves
+  ambiguity_threshold: 0.35              # Above this, Ouroboros asks Socratic Jira questions & stops
+  max_repair_iterations: 4               # Hard cap on build/lint/test repair iterations
+  max_review_bounces: 2                  # Max Reviewer -> Coder bounce-backs
+  branch_prefix: feature
+  transition_jira_on_pr: "In Review"     # Optional Jira workflow status on PR delivery
+  docs_paths:
+    - README.md
+    - CHANGELOG.md
+    - docs/**/*.md
+    - specs/**/*.md
+    - adr/**/*.md
+  artifacts_dir: .codev/runs
+
+budgets:
+  max_tokens_per_run: 400000
+  max_cost_usd: 3.00
+  max_wall_time_minutes: 25.0
+  max_files_changed: 15
+  max_diff_lines: 800
+
+guardrails:
+  protected_branches:
+    - main
+    - master
+    - production
+    - prod
+    - develop
+    - release/*
+  allow_paths:
+    - "**"
+  deny_paths:
+    - .github/workflows/**
+    - "**/.env"
+    - "**/.env.*"
+    - "**/secrets/**"
+    - "**/*.pem"
+    - "**/*.key"
+    - poetry.lock
+    - uv.lock
+    - package-lock.json
+    - pnpm-lock.yaml
+    - yarn.lock
+    - Cargo.lock
+    - go.sum
+  allow_new_dependencies: false          # Ponytail YAGNI lock
+  block_test_assertion_deletion: true    # Anti-cheating diff audit
+  block_lint_suppression: true           # Blocks unapproved noqa / type: ignore / ts-ignore
+
+notifications:
+  slack_webhook_env: SLACK_WEBHOOK_URL
+  teams_webhook_env: TEAMS_WEBHOOK_URL

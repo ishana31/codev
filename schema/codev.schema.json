@@ -1,0 +1,448 @@
+{
+  "$defs": {
+    "BudgetsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "max_tokens_per_run": {
+          "default": 400000,
+          "minimum": 1000,
+          "title": "Max Tokens Per Run",
+          "type": "integer"
+        },
+        "max_cost_usd": {
+          "default": 3.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Cost Usd",
+          "type": "number"
+        },
+        "max_wall_time_minutes": {
+          "default": 25.0,
+          "exclusiveMinimum": 0.1,
+          "title": "Max Wall Time Minutes",
+          "type": "number"
+        },
+        "max_files_changed": {
+          "default": 15,
+          "minimum": 1,
+          "title": "Max Files Changed",
+          "type": "integer"
+        },
+        "max_diff_lines": {
+          "default": 800,
+          "minimum": 10,
+          "title": "Max Diff Lines",
+          "type": "integer"
+        }
+      },
+      "title": "BudgetsConfig",
+      "type": "object"
+    },
+    "GuardrailsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "protected_branches": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Protected Branches",
+          "type": "array"
+        },
+        "allow_paths": {
+          "description": "Allowed file globs (evaluated before deny_paths).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Paths",
+          "type": "array"
+        },
+        "deny_paths": {
+          "description": "Forbidden file globs unless explicitly unlocked.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Deny Paths",
+          "type": "array"
+        },
+        "allow_new_dependencies": {
+          "default": false,
+          "description": "Ponytail guardrail: forbid adding third-party dependencies unless ticket explicitly requires it.",
+          "title": "Allow New Dependencies",
+          "type": "boolean"
+        },
+        "block_test_assertion_deletion": {
+          "default": true,
+          "description": "Flag diffs that delete assertions or add skip markers in existing tests.",
+          "title": "Block Test Assertion Deletion",
+          "type": "boolean"
+        },
+        "block_lint_suppression": {
+          "default": true,
+          "description": "Flag newly added noqa / type: ignore / eslint-disable / ts-ignore directives.",
+          "title": "Block Lint Suppression",
+          "type": "boolean"
+        }
+      },
+      "title": "GuardrailsConfig",
+      "type": "object"
+    },
+    "ModelsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "default": "gemini",
+          "description": "Primary model backend ('gemini' uses google-genai; 'litellm' supports OpenAI/Anthropic/Ollama/etc.).",
+          "enum": [
+            "gemini",
+            "litellm",
+            "mock"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "roles": {
+          "$ref": "#/$defs/RoleModelsConfig"
+        },
+        "fallbacks": {
+          "description": "Automatic fallback model identifiers if the primary role model is unavailable.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fallbacks",
+          "type": "array"
+        },
+        "temperature": {
+          "default": 0.1,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Temperature",
+          "type": "number"
+        }
+      },
+      "title": "ModelsConfig",
+      "type": "object"
+    },
+    "NotificationsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "slack_webhook_env": {
+          "default": "SLACK_WEBHOOK_URL",
+          "title": "Slack Webhook Env",
+          "type": "string"
+        },
+        "teams_webhook_env": {
+          "default": "TEAMS_WEBHOOK_URL",
+          "title": "Teams Webhook Env",
+          "type": "string"
+        }
+      },
+      "title": "NotificationsConfig",
+      "type": "object"
+    },
+    "ProjectConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional canonical repository/service name.",
+          "title": "Name"
+        },
+        "allowed_jira_projects": {
+          "description": "Allowlist of Jira project keys permitted for this repository (e.g. ['PROJ']).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Jira Projects",
+          "type": "array"
+        },
+        "required_components": {
+          "description": "Optional Jira components required for repo affinity.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Components",
+          "type": "array"
+        },
+        "required_labels": {
+          "description": "Optional Jira labels required for repo affinity.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Labels",
+          "type": "array"
+        },
+        "repo_keywords": {
+          "description": "Domain keywords, service names, or paths identifying this repo.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Repo Keywords",
+          "type": "array"
+        },
+        "sibling_repos": {
+          "description": "Names of other repositories; explicit primary target match aborts run.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Sibling Repos",
+          "type": "array"
+        },
+        "repo_affinity_strict": {
+          "default": true,
+          "description": "Stop run if Jira ticket appears to target another repository.",
+          "title": "Repo Affinity Strict",
+          "type": "boolean"
+        }
+      },
+      "title": "ProjectConfig",
+      "type": "object"
+    },
+    "RoleModelsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "intake": {
+          "default": "gemini-3.5-flash-lite",
+          "description": "Fast model for Ouroboros intake & triage.",
+          "title": "Intake",
+          "type": "string"
+        },
+        "planner": {
+          "default": "gemini-4-carbon",
+          "description": "Strong reasoning model for planning.",
+          "title": "Planner",
+          "type": "string"
+        },
+        "coder": {
+          "default": "gemini-4-neon",
+          "description": "High-precision model for coding & repair.",
+          "title": "Coder",
+          "type": "string"
+        },
+        "reviewer": {
+          "default": "gemini-4-carbon",
+          "description": "Model for independent fresh-context diff review.",
+          "title": "Reviewer",
+          "type": "string"
+        }
+      },
+      "title": "RoleModelsConfig",
+      "type": "object"
+    },
+    "ToolchainConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "default": "auto",
+          "description": "Primary repo language or 'auto'.",
+          "title": "Language",
+          "type": "string"
+        },
+        "package_manager": {
+          "default": "auto",
+          "description": "Detected or explicit package manager.",
+          "title": "Package Manager",
+          "type": "string"
+        },
+        "build_cmd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "Build command ('auto' or null to skip).",
+          "title": "Build Cmd"
+        },
+        "test_cmd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "Test runner command ('auto' or explicit).",
+          "title": "Test Cmd"
+        },
+        "lint_cmd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "Linter command ('auto' or null to skip).",
+          "title": "Lint Cmd"
+        },
+        "format_cmd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "Formatter check/run command.",
+          "title": "Format Cmd"
+        },
+        "typecheck_cmd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "Static typecheck command.",
+          "title": "Typecheck Cmd"
+        },
+        "scip_index_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "index.scip",
+          "description": "Optional path to precomputed SCIP index relative to repo root.",
+          "title": "Scip Index Path"
+        }
+      },
+      "title": "ToolchainConfig",
+      "type": "object"
+    },
+    "WorkflowConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "command_prefixes": {
+          "description": "Slash commands recognized in GitHub issue/PR comments.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Command Prefixes",
+          "type": "array"
+        },
+        "require_plan_approval": {
+          "default": true,
+          "description": "Pause after writing plan.md until triggerer approves.",
+          "title": "Require Plan Approval",
+          "type": "boolean"
+        },
+        "ambiguity_threshold": {
+          "default": 0.35,
+          "description": "Ouroboros ambiguity threshold above which Codev asks clarifying questions on Jira.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Ambiguity Threshold",
+          "type": "number"
+        },
+        "max_repair_iterations": {
+          "default": 4,
+          "description": "Hard cap on build/lint/test self-repair loops.",
+          "maximum": 15,
+          "minimum": 1,
+          "title": "Max Repair Iterations",
+          "type": "integer"
+        },
+        "max_review_bounces": {
+          "default": 2,
+          "description": "Maximum times Reviewer can send diff back to Coder.",
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Review Bounces",
+          "type": "integer"
+        },
+        "branch_prefix": {
+          "default": "feature",
+          "description": "Prefix for generated git branches.",
+          "title": "Branch Prefix",
+          "type": "string"
+        },
+        "transition_jira_on_pr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional Jira status name to transition ticket into once PR opens (e.g. 'In Review').",
+          "title": "Transition Jira On Pr"
+        },
+        "docs_paths": {
+          "description": "Glob patterns for documentation and specification files.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Docs Paths",
+          "type": "array"
+        },
+        "artifacts_dir": {
+          "default": ".codev/runs",
+          "description": "Directory where plans, checkpoints, and run reports are stored.",
+          "title": "Artifacts Dir",
+          "type": "string"
+        }
+      },
+      "title": "WorkflowConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Root configuration model loaded from .codev.yml (with sensible defaults).",
+  "properties": {
+    "version": {
+      "default": 1,
+      "maximum": 1,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "project": {
+      "$ref": "#/$defs/ProjectConfig"
+    },
+    "models": {
+      "$ref": "#/$defs/ModelsConfig"
+    },
+    "toolchain": {
+      "$ref": "#/$defs/ToolchainConfig"
+    },
+    "workflow": {
+      "$ref": "#/$defs/WorkflowConfig"
+    },
+    "budgets": {
+      "$ref": "#/$defs/BudgetsConfig"
+    },
+    "guardrails": {
+      "$ref": "#/$defs/GuardrailsConfig"
+    },
+    "notifications": {
+      "$ref": "#/$defs/NotificationsConfig"
+    }
+  },
+  "title": "CodevConfig",
+  "type": "object"
+}

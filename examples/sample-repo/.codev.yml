@@ -1,0 +1,11 @@
+version: 1
+project:
+  name: taskflow-sample
+  allowed_jira_projects: ["FLOW"]
+  repo_keywords: ["taskflow", "quota"]
+workflow:
+  require_plan_approval: true
+  transition_jira_on_pr: "In Review"
+  docs_paths:
+    - README.md
+    - specs/**/*.md
