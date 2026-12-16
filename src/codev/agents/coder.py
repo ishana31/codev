@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 
 from codev.agents.schemas import (
     CoderPatchBatch,
@@ -55,33 +56,88 @@ def apply_edit_instructions(
     return touched, errors
 
 
+def _discover_referenced_files(repo_root: Path, texts: list[str], limit: int = 8) -> list[str]:
+    """Find real repository files whose path or basename is mentioned in error/attempt logs."""
+    combined = "\n".join(texts)
+    if not combined.strip():
+        return []
+    candidates = set(
+        re.findall(
+            r"\b(?:[A-Za-z0-9_\-]+/)*[A-Za-z0-9_\-]+\.(?:java|py|ts|tsx|js|go|rs|kt|html|yml|yaml|xml|md)\b",
+            combined,
+        )
+    )
+    if not candidates:
+        return []
+
+    by_basename: dict[str, list[str]] = {}
+    all_rel: set[str] = set()
+    for p in repo_root.rglob("*"):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(repo_root).parts
+        if any(part.startswith(".") or part in {"target", "node_modules", "build", "dist", ".venv"} for part in rel_parts):
+            continue
+        rel = PurePosixPath(*rel_parts).as_posix()
+        all_rel.add(rel)
+        by_basename.setdefault(p.name, []).append(rel)
+
+    found: list[str] = []
+    for cand in sorted(candidates):
+        norm = cand.replace("\\", "/").removeprefix("./").lstrip("/")
+        if norm in all_rel and norm not in found:
+            found.append(norm)
+        else:
+            bname = PurePosixPath(norm).name
+            for match in by_basename.get(bname, []):
+                if match not in found:
+                    found.append(match)
+        if len(found) >= limit:
+            break
+    return found
+
+
 def _collect_file_contexts(repo_root: Path, paths: list[str], max_lines: int = 3_000) -> str:
     blocks: list[str] = []
     seen: set[str] = set()
+
+    def _append_existing(norm_rel: str, abs_file: Path) -> None:
+        if norm_rel in seen:
+            return
+        seen.add(norm_rel)
+        try:
+            lines = abs_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            clipped = "\n".join(lines[:max_lines])
+            trunc = (
+                f"\n// ... ({len(lines) - max_lines} more lines)"
+                if len(lines) > max_lines
+                else ""
+            )
+            blocks.append(
+                f"### File: {norm_rel} (total {len(lines)} lines)\n```\n{clipped}{trunc}\n```"
+            )
+        except OSError:
+            return
+
     for p in paths:
         norm = p.replace("\\", "/").removeprefix("./").lstrip("/")
         if norm in seen:
             continue
-        seen.add(norm)
         abs_p = repo_root / norm
         if abs_p.is_file():
-            try:
-                lines = abs_p.read_text(encoding="utf-8", errors="replace").splitlines()
-                clipped = "\n".join(lines[:max_lines])
-                trunc = (
-                    f"\n// ... ({len(lines) - max_lines} more lines)"
-                    if len(lines) > max_lines
-                    else ""
-                )
-                blocks.append(
-                    f"### File: {norm} (total {len(lines)} lines)\n```\n{clipped}{trunc}\n```"
-                )
-            except OSError:
-                continue
+            _append_existing(norm, abs_p)
         else:
+            seen.add(norm)
             blocks.append(
-                f"### File: {norm} (DOES NOT EXIST YET — use operation='write_file' with full_content)"
+                f"### File: {norm} (DOES NOT EXIST YET — use operation='write_file' with full_content, or edit an existing sibling file below)"
             )
+            # Auto-include up to 4 existing sibling files in the same directory so Coder sees real class names
+            if abs_p.parent.is_dir():
+                for sib in sorted(abs_p.parent.iterdir())[:4]:
+                    if sib.is_file():
+                        sib_rel = PurePosixPath(*sib.relative_to(repo_root).parts).as_posix()
+                        _append_existing(sib_rel, sib)
+
     return "\n\n".join(blocks)
 
 
@@ -102,11 +158,17 @@ class CoderAgent:
     ) -> tuple[CoderPatchBatch, list[str], list[str]]:
         target_paths = [fc.path for fc in plan.files_to_change]
         impact = codegraph.impact_analysis(target_paths)
+        ranked_extra = [
+            sym.file
+            for sym, _ in codegraph.rank_symbols(
+                [spec.title, spec.goal, *spec.acceptance_criteria], top_k=10
+            )
+        ]
 
         # For large multi-module Epics (>6 files), implement in ordered batches of 5 files
         # so every file receives full LLM attention and zero output-token truncation.
         if len(plan.files_to_change) <= 6:
-            context_paths = [*target_paths, *impact.related_test_files[:4]]
+            context_paths = [*target_paths, *ranked_extra[:6], *impact.related_test_files[:4]]
             file_contexts = _collect_file_contexts(repo_root, context_paths)
             prompt = (
                 f"SeedSpec:\n{spec.model_dump_json(indent=2)}\n\n"
@@ -181,7 +243,12 @@ class CoderAgent:
         editor: SafeEditor,
     ) -> tuple[CoderPatchBatch, list[str], list[str]]:
         planned = [fc.path for fc in plan.files_to_change]
-        file_contexts = _collect_file_contexts(repo_root, [*touched_files, *planned])
+        referenced = _discover_referenced_files(
+            repo_root, [verification_output, *prior_attempts]
+        )
+        file_contexts = _collect_file_contexts(
+            repo_root, [*touched_files, *planned, *referenced]
+        )
         history_txt = (
             "\n".join(f"- Attempt {i}: {a}" for i, a in enumerate(prior_attempts, 1))
             or "(first repair)"
@@ -218,7 +285,8 @@ class CoderAgent:
         current_diff: str,
         editor: SafeEditor,
     ) -> tuple[CoderPatchBatch, list[str], list[str]]:
-        file_contexts = _collect_file_contexts(repo_root, touched_files)
+        referenced = _discover_referenced_files(repo_root, [*feedback_items, current_diff])
+        file_contexts = _collect_file_contexts(repo_root, [*touched_files, *referenced])
         feedback_txt = "\n".join(f"- {item}" for item in feedback_items)
         plan_md = plan.to_markdown() if plan else "(PR review follow-up)"
 

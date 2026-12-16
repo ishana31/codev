@@ -16,7 +16,8 @@ PLANNER_SYSTEM_PROMPT = """You are the Staff Architecture Planner of Codev.
 Produce a concise, minimal, surgical ExecutionPlan for the given SeedSpec and CodeGraph context.
 Follow a strict minimal-implementation mindset:
 - Reuse existing functions, classes, and test patterns shown in CodeGraph.
-- Avoid new files, abstractions, or dependencies unless unavoidable.
+- For action='modify', you MUST select exact existing file paths from 'All Repo Source Files' or 'All Repo Test Files' — NEVER guess or invent filenames like BillingService.java when the real file is InvoiceGenerationService.java.
+- Avoid new files, abstractions, or dependencies unless genuinely required by the ticket.
 - Identify which documentation/spec .md files must be updated to stay in sync.
 - Respect all Citadel path allow/deny limits."""
 
@@ -89,13 +90,17 @@ class PlannerAgent:
                 f"Human Revision Feedback (MUST address):\n{sanitized_rev.clean_text}\n"
             )
 
+        test_set = set(codegraph.test_files)
+        all_src_files = sorted(f for f in codegraph.files if f not in test_set)
+
         prompt = (
             f"SeedSpec:\n{spec.model_dump_json(indent=2)}\n\n"
             f"Suggested Branch: {branch_name}\n\n"
+            f"All Repo Source Files ({len(all_src_files)}):\n{all_src_files[:200]}\n\n"
+            f"All Repo Test Files ({len(codegraph.test_files)}):\n{codegraph.test_files[:80]}\n\n"
+            f"All Repo Doc Files ({len(codegraph.doc_files)}):\n{codegraph.doc_files[:40]}\n\n"
             f"Top Ranked CodeGraph Symbols:\n{ranked_summary}\n\n"
             f"Impact & Co-Change Analysis:\n{impact_summary}\n\n"
-            f"All Repo Doc Files: {codegraph.doc_files[:20]}\n"
-            f"All Repo Test Files: {codegraph.test_files[:20]}\n\n"
             f"Relevant File Skeletons:\n{skeletons}"
             f"{revision_section}"
         )
@@ -110,6 +115,23 @@ class PlannerAgent:
         plan.ticket_key = spec.ticket_key
         plan.branch_name = branch_name
         self.citadel.validate_branch(plan.branch_name)
+
+        # Auto-heal hallucinated 'modify' paths when a single real sibling exists in the same package/dir
+        known_repo_files = set(codegraph.files.keys()) | set(codegraph.doc_files)
+        for fc in plan.files_to_change:
+            norm_p = fc.path.replace("\\", "/").removeprefix("./").lstrip("/")
+            fc.path = norm_p
+            if fc.action == "modify" and norm_p not in known_repo_files:
+                parent_dir = str(Path(norm_p).parent).replace("\\", "/")
+                ext = Path(norm_p).suffix
+                siblings = sorted(
+                    kf
+                    for kf in known_repo_files
+                    if str(Path(kf).parent).replace("\\", "/") == parent_dir
+                    and Path(kf).suffix == ext
+                )
+                if len(siblings) == 1:
+                    fc.path = siblings[0]
 
         # Validate every planned file path against Citadel scope & budget limits
         all_planned_paths = [fc.path for fc in plan.files_to_change] + list(plan.spec_files_to_update)
