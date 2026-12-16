@@ -79,7 +79,7 @@ def evaluate_plan_minimalism(
     non_test_new_files = [
         f for f in proposed_new_files if "test" not in f.lower() and not f.endswith(".md")
     ]
-    if len(non_test_new_files) > 3:
+    if len(non_test_new_files) > 8:
         warnings.append(
             f"Plan creates {len(non_test_new_files)} new source files ({', '.join(non_test_new_files[:4])}); "
             "verify existing modules cannot host this change cleanly."

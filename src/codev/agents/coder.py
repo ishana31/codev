@@ -102,23 +102,72 @@ class CoderAgent:
     ) -> tuple[CoderPatchBatch, list[str], list[str]]:
         target_paths = [fc.path for fc in plan.files_to_change]
         impact = codegraph.impact_analysis(target_paths)
-        context_paths = [*target_paths, *impact.related_test_files[:4]]
-        file_contexts = _collect_file_contexts(repo_root, context_paths)
 
-        prompt = (
-            f"SeedSpec:\n{spec.model_dump_json(indent=2)}\n\n"
-            f"Approved Plan:\n{plan.to_markdown()}\n\n"
-            f"Current File Contents:\n{file_contexts}\n\n"
-            "Produce the minimal CoderPatchBatch implementing code and tests."
+        # For large multi-module Epics (>6 files), implement in ordered batches of 5 files
+        # so every file receives full LLM attention and zero output-token truncation.
+        if len(plan.files_to_change) <= 6:
+            context_paths = [*target_paths, *impact.related_test_files[:4]]
+            file_contexts = _collect_file_contexts(repo_root, context_paths)
+            prompt = (
+                f"SeedSpec:\n{spec.model_dump_json(indent=2)}\n\n"
+                f"Approved Plan:\n{plan.to_markdown()}\n\n"
+                f"Current File Contents:\n{file_contexts}\n\n"
+                "Produce the CoderPatchBatch implementing code and tests."
+            )
+            batch = self.router.generate_structured(
+                role="coder",
+                prompt=prompt,
+                schema=CoderPatchBatch,
+                system_prompt=f"{CODER_SYSTEM_PROMPT}\n\n{ponytail_system_directive()}",
+            )
+            touched, edit_errors = apply_edit_instructions(editor, batch.edits)
+            return batch, touched, edit_errors
+
+        chunk_size = 5
+        all_touched: list[str] = []
+        all_errors: list[str] = []
+        summaries: list[str] = []
+        all_edits: list[FileEditInstruction] = []
+        total_chunks = (len(plan.files_to_change) + chunk_size - 1) // chunk_size
+
+        for idx in range(0, len(plan.files_to_change), chunk_size):
+            chunk_num = (idx // chunk_size) + 1
+            chunk_items = plan.files_to_change[idx : idx + chunk_size]
+            chunk_paths = [fc.path for fc in chunk_items]
+            # Include already-touched files + current chunk files + related tests for full type consistency
+            context_paths = [*chunk_paths, *all_touched[-6:], *impact.related_test_files[:3]]
+            file_contexts = _collect_file_contexts(repo_root, context_paths)
+            chunk_focus = "\n".join(
+                f"- `{fc.path}` ({fc.action}): {fc.rationale}" for fc in chunk_items
+            )
+            prompt = (
+                f"SeedSpec:\n{spec.model_dump_json(indent=2)}\n\n"
+                f"Full Approved Plan:\n{plan.to_markdown()}\n\n"
+                f"CURRENT BATCH ({chunk_num} of {total_chunks}) — Implement ONLY these files in this step:\n"
+                f"{chunk_focus}\n\n"
+                f"Previously Touched Files in Earlier Batches: {all_touched}\n\n"
+                f"Current File Contents on Disk:\n{file_contexts}\n\n"
+                "Produce the CoderPatchBatch for the CURRENT BATCH files."
+            )
+            sub_batch = self.router.generate_structured(
+                role="coder",
+                prompt=prompt,
+                schema=CoderPatchBatch,
+                system_prompt=f"{CODER_SYSTEM_PROMPT}\n\n{ponytail_system_directive()}",
+            )
+            summaries.append(f"[Batch {chunk_num}/{total_chunks}] {sub_batch.thought_summary}")
+            all_edits.extend(sub_batch.edits)
+            sub_touched, sub_errors = apply_edit_instructions(editor, sub_batch.edits)
+            for st in sub_touched:
+                if st not in all_touched:
+                    all_touched.append(st)
+            all_errors.extend(sub_errors)
+
+        combined = CoderPatchBatch(
+            thought_summary=" | ".join(summaries),
+            edits=all_edits,
         )
-        batch = self.router.generate_structured(
-            role="coder",
-            prompt=prompt,
-            schema=CoderPatchBatch,
-            system_prompt=f"{CODER_SYSTEM_PROMPT}\n\n{ponytail_system_directive()}",
-        )
-        touched, edit_errors = apply_edit_instructions(editor, batch.edits)
-        return batch, touched, edit_errors
+        return combined, all_touched, all_errors
 
     def repair_failures(
         self,

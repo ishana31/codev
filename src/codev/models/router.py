@@ -272,7 +272,10 @@ class ModelRouter:
                 )
             client = genai.Client(api_key=api_key)
 
-        cfg_kwargs: dict[str, Any] = {"temperature": temperature}
+        cfg_kwargs: dict[str, Any] = {
+            "temperature": temperature,
+            "max_output_tokens": 65536,
+        }
         if system_prompt:
             cfg_kwargs["system_instruction"] = system_prompt
         if response_schema is not None:
