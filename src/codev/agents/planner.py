@@ -60,14 +60,14 @@ class PlannerAgent:
         self.citadel.validate_branch(branch_name)
 
         query_terms = [spec.title, spec.goal, *spec.acceptance_criteria]
-        ranked_syms = codegraph.rank_symbols(query_terms, top_k=15)
-        seed_files = list(dict.fromkeys(sym.file for sym, _ in ranked_syms[:6]))
+        ranked_syms = codegraph.rank_symbols(query_terms, top_k=25)
+        seed_files = list(dict.fromkeys(sym.file for sym, _ in ranked_syms[:12]))
         impact = codegraph.impact_analysis(seed_files) if seed_files else None
 
-        skeletons = "\n\n".join(codegraph.get_file_skeleton(f) for f in seed_files[:6])
+        skeletons = "\n\n".join(codegraph.get_file_skeleton(f) for f in seed_files[:12])
         ranked_summary = "\n".join(
             f"- {sym.file}:L{sym.start_line} `{sym.signature}` (score={score})"
-            for sym, score in ranked_syms[:12]
+            for sym, score in ranked_syms[:20]
         ) or "(no symbols indexed)"
 
         impact_summary = (

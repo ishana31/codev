@@ -4,31 +4,31 @@
       "additionalProperties": false,
       "properties": {
         "max_tokens_per_run": {
-          "default": 400000,
+          "default": 800000,
           "minimum": 1000,
           "title": "Max Tokens Per Run",
           "type": "integer"
         },
         "max_cost_usd": {
-          "default": 3.0,
+          "default": 6.0,
           "exclusiveMinimum": 0.0,
           "title": "Max Cost Usd",
           "type": "number"
         },
         "max_wall_time_minutes": {
-          "default": 25.0,
+          "default": 30.0,
           "exclusiveMinimum": 0.1,
           "title": "Max Wall Time Minutes",
           "type": "number"
         },
         "max_files_changed": {
-          "default": 15,
+          "default": 25,
           "minimum": 1,
           "title": "Max Files Changed",
           "type": "integer"
         },
         "max_diff_lines": {
-          "default": 800,
+          "default": 2500,
           "minimum": 10,
           "title": "Max Diff Lines",
           "type": "integer"

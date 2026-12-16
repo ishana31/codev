@@ -145,11 +145,11 @@ class WorkflowConfig(BaseModel):
 class BudgetsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_tokens_per_run: int = Field(default=400_000, ge=1_000)
-    max_cost_usd: float = Field(default=3.00, gt=0.0)
-    max_wall_time_minutes: float = Field(default=25.0, gt=0.1)
-    max_files_changed: int = Field(default=15, ge=1)
-    max_diff_lines: int = Field(default=800, ge=10)
+    max_tokens_per_run: int = Field(default=800_000, ge=1_000)
+    max_cost_usd: float = Field(default=6.00, gt=0.0)
+    max_wall_time_minutes: float = Field(default=30.0, gt=0.1)
+    max_files_changed: int = Field(default=25, ge=1)
+    max_diff_lines: int = Field(default=2_500, ge=10)
 
 
 class GuardrailsConfig(BaseModel):
