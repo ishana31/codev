@@ -386,3 +386,19 @@ workflow:
     res_approved = orch.resume_run("BILL-101", action="approve", actor="alice")
     assert res_approved["status"] == "READY_FOR_EXECUTION"
     assert res_approved["plan_approved"] is True
+
+    # Trusted GitHub Environment approval allows designated lead ('bob') to approve 'alice's plan
+    res_plan2 = orch.start_run(
+        "BILL-101",
+        plan_only=True,
+        trigger_actor="alice",
+        github_repo="acme/billing-svc",
+    )
+    assert res_plan2["status"] == "WAITING_FOR_PLAN_APPROVAL"
+    res_env_approved = orch.resume_run(
+        "BILL-101",
+        action="approve",
+        actor="bob",
+        trusted_env_approval=True,
+    )
+    assert res_env_approved["status"] == "READY_FOR_EXECUTION"

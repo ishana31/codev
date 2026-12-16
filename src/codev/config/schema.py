@@ -100,8 +100,12 @@ class WorkflowConfig(BaseModel):
         description="Slash commands recognized in GitHub issue/PR comments.",
     )
     require_plan_approval: bool = Field(
+        default=True,
+        description="Pause after writing plan.md until approved via GitHub Environment gate or /factory approve.",
+    )
+    post_plan_to_jira: bool = Field(
         default=False,
-        description="If true, pause after writing plan.md until triggerer approves; false runs end-to-end in one job.",
+        description="Post the generated implementation plan as a Jira comment while awaiting approval.",
     )
     ambiguity_threshold: float = Field(
         default=0.35,

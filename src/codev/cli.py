@@ -102,12 +102,36 @@ def _print_state_summary(state: dict[str, object]) -> None:
     console.print(Panel("\n".join(lines), title="Codev Run Summary", expand=False))
 
 
+def _write_github_outputs(state: dict[str, object]) -> None:
+    """Emit step outputs to GITHUB_OUTPUT when running inside GitHub Actions."""
+    gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if not gh_out:
+        return
+    status = str(state.get("status", ""))
+    plan_ready = "true" if status == "WAITING_FOR_PLAN_APPROVAL" else "false"
+    kv = {
+        "ticket_key": str(state.get("ticket_key", "")),
+        "status": status,
+        "plan_ready": plan_ready,
+        "branch_name": str(state.get("branch_name", "")),
+        "pr_url": str(state.get("pr_url", "")),
+    }
+    out_path = Path(gh_out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("a", encoding="utf-8") as fh:
+        for k, v in kv.items():
+            clean_v = v.replace("\r", " ").replace("\n", " ")
+            fh.write(f"{k}={clean_v}\n")
+
+
 @app.command("run")
 def cmd_run(
     ticket_key: Annotated[str, typer.Argument(help="Jira ticket key, e.g. PROJ-123")],
     repo_root: Annotated[Path, typer.Option("--repo-root", "-C", help="Target repository root")] = Path("."),
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Generate plan and diff without pushing")] = False,
     auto_approve: Annotated[bool, typer.Option("--auto-approve", help="Bypass interactive plan pause")] = False,
+    plan_only: Annotated[bool, typer.Option("--plan-only", help="Run intake, CodeGraph, and Planner only, then pause")] = False,
+    post_plan_to_jira: Annotated[bool, typer.Option("--post-plan-to-jira", help="Post generated plan onto Jira ticket")] = False,
     actor: Annotated[str, typer.Option("--actor", help="GitHub username triggering the run")] = "",
     github_repo: Annotated[str, typer.Option("--github-repo", help="owner/repo slug")] = "",
     issue_number: Annotated[int | None, typer.Option("--issue-number", help="Triggering issue/PR number")] = None,
@@ -129,6 +153,8 @@ def cmd_run(
             ticket_key,
             dry_run=dry_run,
             auto_approve_plan=auto_approve,
+            plan_only=plan_only,
+            post_plan_to_jira=post_plan_to_jira,
             trigger_actor=trig_actor,
             github_repo=gh_slug,
             trigger_issue_number=issue_number,
@@ -138,7 +164,9 @@ def cmd_run(
     except (JiraError, GitHubError, ModelInvocationError) as exc:
         console.print(Panel(str(exc), title="[red]Codev Integration Error[/red]", expand=False))
         raise typer.Exit(code=1) from None
-    _print_state_summary(dict(state))
+    state_dict = dict(state)
+    _write_github_outputs(state_dict)
+    _print_state_summary(state_dict)
     if str(state.get("status", "")).startswith(("ABORTED_", "BLOCKED_")):
         raise typer.Exit(code=1)
 
@@ -149,6 +177,7 @@ def cmd_resume(
     action: Annotated[Literal["approve", "revise", "retry"], typer.Option("--action", "-a")] = "approve",
     notes: Annotated[str, typer.Option("--notes", "-n", help="Revision notes for --action revise")] = "",
     actor: Annotated[str, typer.Option("--actor", help="GitHub username approving/revising")] = "",
+    trusted_env_approval: Annotated[bool, typer.Option("--trusted-env-approval", help="Trust GitHub Environment reviewer authorization")] = False,
     repo_root: Annotated[Path, typer.Option("--repo-root", "-C")] = Path("."),
 ) -> None:
     """Resume a checkpointed Codev run (approve plan, revise plan, or retry from last good stage)."""
@@ -164,11 +193,14 @@ def cmd_resume(
             action=action,
             actor=trig_actor,
             revision_notes=notes,
+            trusted_env_approval=trusted_env_approval,
         )
     except (JiraError, GitHubError, ModelInvocationError, RuntimeError) as exc:
         console.print(Panel(str(exc), title="[red]Codev Resume Error[/red]", expand=False))
         raise typer.Exit(code=1) from None
-    _print_state_summary(dict(state))
+    state_dict = dict(state)
+    _write_github_outputs(state_dict)
+    _print_state_summary(state_dict)
     if str(state.get("status", "")).startswith(("ABORTED_", "BLOCKED_")):
         raise typer.Exit(code=1)
 
@@ -210,6 +242,8 @@ def cmd_handle_comment(
     issue_number: Annotated[int, typer.Option("--issue-number", help="Issue or PR number")],
     is_pr: Annotated[bool, typer.Option("--is-pr", help="Whether comment was posted on a PR")] = False,
     auto_approve: Annotated[bool, typer.Option("--auto-approve", help="Skip plan approval pause")] = False,
+    plan_only: Annotated[bool, typer.Option("--plan-only", help="Pause after plan generation")] = False,
+    post_plan_to_jira: Annotated[bool, typer.Option("--post-plan-to-jira", help="Post generated plan onto Jira")] = False,
     actor: Annotated[str, typer.Option("--actor")] = "",
     github_repo: Annotated[str, typer.Option("--github-repo")] = "",
     ticket_hint: Annotated[str, typer.Option("--ticket-hint", help="Fallback ticket key from PR title/branch")] = "",
@@ -247,6 +281,8 @@ def cmd_handle_comment(
         state = orch.start_run(
             resolved_ticket,
             auto_approve_plan=auto_approve,
+            plan_only=plan_only,
+            post_plan_to_jira=post_plan_to_jira,
             trigger_actor=trig_actor,
             github_repo=gh_slug,
             trigger_issue_number=issue_number,
@@ -274,7 +310,9 @@ def cmd_handle_comment(
     else:
         return
 
-    _print_state_summary(dict(state))
+    state_dict = dict(state)
+    _write_github_outputs(state_dict)
+    _print_state_summary(state_dict)
     if str(state.get("status", "")).startswith(("ABORTED_", "BLOCKED_")):
         raise typer.Exit(code=1)
 

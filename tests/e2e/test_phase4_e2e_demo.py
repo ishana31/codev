@@ -56,6 +56,9 @@ def test_example_config_and_github_workflows_are_valid() -> None:
     assert "workflow_call" in on_key
     assert "concurrency" in reusable_wf
     assert reusable_wf["permissions"]["pull-requests"] == "write"
+    assert {"codev-plan", "codev-execute", "codev-followup"} <= set(reusable_wf["jobs"].keys())
+    assert reusable_wf["jobs"]["codev-execute"]["needs"] == "codev-plan"
+    assert "environment" in reusable_wf["jobs"]["codev-execute"]
 
     caller_wf = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/codev-caller.example.yml").read_text(encoding="utf-8")

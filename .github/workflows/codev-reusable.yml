@@ -9,7 +9,7 @@ on:
         type: string
         default: "run"
       ticket_key:
-        description: "Jira ticket key (e.g. PROJ-123)"
+        description: "Jira ticket key (e.g. AUTO-2)"
         required: false
         type: string
         default: ""
@@ -29,10 +29,15 @@ on:
         type: boolean
         default: false
       auto_approve:
-        description: "Proceed past plan review gate without pausing"
+        description: "Skip human plan approval gate and execute immediately in one step"
         required: false
         type: boolean
-        default: true
+        default: false
+      approval_environment:
+        description: "GitHub Environment name enforcing Required Reviewers before execution"
+        required: false
+        type: string
+        default: "codev-plan-approval"
       base_branch:
         description: "Target base branch for pull requests (auto-detects default branch if blank)"
         required: false
@@ -62,7 +67,7 @@ on:
         description: "Git branch or tag of Codev to install"
         required: false
         type: string
-        default: "main"
+        default: "feature/plan-approval-gate"
     secrets:
       GEMINI_API_KEY:
         required: false
@@ -92,8 +97,269 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  codev-agent:
-    name: Codev (${{ inputs.mode }} ${{ inputs.ticket_key }})
+  # ─────────────────────────────────────────────────────────────────────────────
+  # JOB 1: Intake, Repo-Affinity Guard, CodeGraph, Ouroboros Gate & Plan Creation
+  # ─────────────────────────────────────────────────────────────────────────────
+  codev-plan:
+    name: "1. Plan (${{ inputs.ticket_key || 'Comment' }})"
+    if: >-
+      inputs.mode == 'run' ||
+      (inputs.mode == 'comment' &&
+       !contains(inputs.comment_body, ' fix') &&
+       !contains(inputs.comment_body, ' approve'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ticket_key: ${{ steps.run_plan.outputs.ticket_key || steps.meta.outputs.ticket_key }}
+      status: ${{ steps.run_plan.outputs.status }}
+      plan_ready: ${{ steps.run_plan.outputs.plan_ready }}
+      branch_name: ${{ steps.run_plan.outputs.branch_name }}
+    steps:
+      - name: Resolve ticket key metadata
+        id: meta
+        env:
+          INPUT_TICKET_KEY: ${{ inputs.ticket_key }}
+          COMMENT_BODY: ${{ inputs.comment_body }}
+        run: |
+          KEY=$(echo "$INPUT_TICKET_KEY" | tr '[:lower:]' '[:upper:]' | xargs)
+          if [ -z "$KEY" ] && [ -n "$COMMENT_BODY" ]; then
+            KEY=$(echo "$COMMENT_BODY" | grep -oE '[A-Z][A-Z0-9_]{1,15}-[0-9]+' | head -n1 || true)
+          fi
+          echo "ticket_key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 150
+          token: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+
+      - name: Ensure build wrapper scripts are executable without dirtying git fileMode
+        run: |
+          git config core.fileMode false
+          chmod +x mvnw gradlew 2>/dev/null || true
+
+      - name: Set up Python 3.12 & uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install Codev CLI
+        env:
+          GH_TOKEN: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+          CODEV_REPO_INPUT: ${{ inputs.codev_repo }}
+          CODEV_REF: ${{ inputs.codev_ref }}
+        run: |
+          if [ -f "pyproject.toml" ] && grep -q 'name = "codev"' pyproject.toml; then
+            uv sync
+          else
+            REPO_SLUG="${CODEV_REPO_INPUT:-ishana31/codev}"
+            uv tool install "git+https://github.com/${REPO_SLUG}.git@${CODEV_REF}" || \
+              uv tool install "git+https://github.com/${REPO_SLUG}.git@main" || \
+              uv tool install "git+https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git@${CODEV_REF}"
+          fi
+
+      - name: Configure git identity
+        run: |
+          git config user.name "codev-bot[bot]"
+          git config user.email "codev-bot[bot]@users.noreply.github.com"
+
+      - name: Restore prior checkpoint (if revising plan via /factory revise)
+        if: steps.meta.outputs.ticket_key != '' && inputs.mode == 'comment' && contains(inputs.comment_body, ' revise')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_KEY: ${{ steps.meta.outputs.ticket_key }}
+        run: |
+          mkdir -p ".codev/runs/${TICKET_KEY}"
+          RUN_ID=$(gh api "/repos/${{ github.repository }}/actions/artifacts?name=codev-artifacts-${TICKET_KEY}" \
+            --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty' || true)
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" --repo "${{ github.repository }}" \
+              --name "codev-artifacts-${TICKET_KEY}" \
+              --dir ".codev/runs/${TICKET_KEY}" || true
+          fi
+
+      - name: Generate Implementation Plan
+        id: run_plan
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          MODE: ${{ inputs.mode }}
+          TICKET_KEY: ${{ steps.meta.outputs.ticket_key }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          AUTO_APPROVE: ${{ inputs.auto_approve }}
+          BASE_BRANCH: ${{ inputs.base_branch || github.event.repository.default_branch || 'main' }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          IS_PR: ${{ inputs.is_pr }}
+          COMMENT_BODY: ${{ inputs.comment_body }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          CMD_PREFIX="codev"
+          if [ -x ".venv/bin/codev" ]; then CMD_PREFIX=".venv/bin/codev"; fi
+
+          EXTRA_ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then EXTRA_ARGS="$EXTRA_ARGS --dry-run"; fi
+          if [ "$AUTO_APPROVE" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --auto-approve"
+          else
+            EXTRA_ARGS="$EXTRA_ARGS --plan-only --post-plan-to-jira"
+          fi
+
+          if [ "$MODE" = "comment" ]; then
+            PR_FLAG=""
+            if [ "$IS_PR" = "true" ]; then PR_FLAG="--is-pr"; fi
+            $CMD_PREFIX handle-comment \
+              --comment "$COMMENT_BODY" \
+              --issue-number "$ISSUE_NUMBER" \
+              --actor "$ACTOR" \
+              --github-repo "${{ github.repository }}" \
+              --ticket-hint "$TICKET_KEY" \
+              $PR_FLAG \
+              $EXTRA_ARGS
+          else
+            ISSUE_OPT=""
+            if [ "$ISSUE_NUMBER" != "0" ]; then ISSUE_OPT="--issue-number $ISSUE_NUMBER"; fi
+            $CMD_PREFIX run "$TICKET_KEY" \
+              --actor "$ACTOR" \
+              --github-repo "${{ github.repository }}" \
+              --base-branch "$BASE_BRANCH" \
+              $ISSUE_OPT \
+              $EXTRA_ARGS
+          fi
+
+      - name: Publish Implementation Plan to GitHub Run Summary
+        if: always()
+        run: |
+          for f in .codev/runs/*/plan.md .codev/runs/*/run-report.md .codev/runs/*/stuck-report.md; do
+            if [ -f "$f" ]; then
+              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ "${{ steps.run_plan.outputs.plan_ready }}" = "true" ]; then
+            {
+              echo "---"
+              echo "### ⏸️ Action Required: Approve Implementation Plan"
+              echo "Click **Review deployments** at the top right of this workflow run and select **Approve and deploy** to start **2. Execute & Open PR**."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Plan & Checkpoint Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codev-artifacts-${{ steps.run_plan.outputs.ticket_key || steps.meta.outputs.ticket_key || github.run_id }}
+          path: .codev/runs/${{ steps.run_plan.outputs.ticket_key || steps.meta.outputs.ticket_key }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # JOB 2: Human Environment Approval Gate -> Implement, Test, Self-Review & PR
+  # ─────────────────────────────────────────────────────────────────────────────
+  codev-execute:
+    name: "2. Execute & Open PR (${{ needs.codev-plan.outputs.ticket_key }})"
+    needs: codev-plan
+    if: needs.codev-plan.outputs.plan_ready == 'true'
+    environment: ${{ inputs.approval_environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 150
+          token: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+
+      - name: Ensure build wrapper scripts are executable without dirtying git fileMode
+        run: |
+          git config core.fileMode false
+          chmod +x mvnw gradlew 2>/dev/null || true
+
+      - name: Set up Python 3.12 & uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install Codev CLI
+        env:
+          GH_TOKEN: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+          CODEV_REPO_INPUT: ${{ inputs.codev_repo }}
+          CODEV_REF: ${{ inputs.codev_ref }}
+        run: |
+          if [ -f "pyproject.toml" ] && grep -q 'name = "codev"' pyproject.toml; then
+            uv sync
+          else
+            REPO_SLUG="${CODEV_REPO_INPUT:-ishana31/codev}"
+            uv tool install "git+https://github.com/${REPO_SLUG}.git@${CODEV_REF}" || \
+              uv tool install "git+https://github.com/${REPO_SLUG}.git@main" || \
+              uv tool install "git+https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git@${CODEV_REF}"
+          fi
+
+      - name: Configure git identity for Conventional Commits
+        run: |
+          git config user.name "codev-bot[bot]"
+          git config user.email "codev-bot[bot]@users.noreply.github.com"
+
+      - name: Download Approved Plan Checkpoint from Job 1
+        uses: actions/download-artifact@v4
+        with:
+          name: codev-artifacts-${{ needs.codev-plan.outputs.ticket_key }}
+          path: .codev/runs/${{ needs.codev-plan.outputs.ticket_key }}
+
+      - name: Implement Plan, Verify Tests, Self-Review & Open PR
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.CODEV_GITHUB_TOKEN || github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          TICKET_KEY: ${{ needs.codev-plan.outputs.ticket_key }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          CMD_PREFIX="codev"
+          if [ -x ".venv/bin/codev" ]; then CMD_PREFIX=".venv/bin/codev"; fi
+
+          $CMD_PREFIX resume "$TICKET_KEY" \
+            --action approve \
+            --trusted-env-approval \
+            --actor "$ACTOR"
+
+      - name: Publish Final Run Report to GitHub Step Summary
+        if: always()
+        run: |
+          for f in .codev/runs/*/run-report.md .codev/runs/*/stuck-report.md; do
+            if [ -f "$f" ]; then
+              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Upload Final Execution Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codev-execution-report-${{ needs.codev-plan.outputs.ticket_key }}
+          path: .codev/runs/${{ needs.codev-plan.outputs.ticket_key }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # JOB 3: Direct Follow-Up Actions (/factory fix, /factory approve, manual resume)
+  # ─────────────────────────────────────────────────────────────────────────────
+  codev-followup:
+    name: "Follow-Up (${{ inputs.mode }} ${{ inputs.ticket_key || inputs.issue_number }})"
+    if: >-
+      inputs.mode == 'resume' ||
+      inputs.mode == 'fix-pr' ||
+      (inputs.mode == 'comment' &&
+       (contains(inputs.comment_body, ' fix') || contains(inputs.comment_body, ' approve')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -136,16 +402,17 @@ jobs:
           else
             REPO_SLUG="${CODEV_REPO_INPUT:-ishana31/codev}"
             uv tool install "git+https://github.com/${REPO_SLUG}.git@${CODEV_REF}" || \
+              uv tool install "git+https://github.com/${REPO_SLUG}.git@main" || \
               uv tool install "git+https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git@${CODEV_REF}"
           fi
 
-      - name: Configure git identity for Conventional Commits
+      - name: Configure git identity
         run: |
           git config user.name "codev-bot[bot]"
           git config user.email "codev-bot[bot]@users.noreply.github.com"
 
-      - name: Restore prior ticket checkpoint artifact (if resuming)
-        if: steps.meta.outputs.ticket_key != '' && (inputs.mode == 'resume' || inputs.mode == 'comment')
+      - name: Restore prior ticket checkpoint artifact
+        if: steps.meta.outputs.ticket_key != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,7 +427,7 @@ jobs:
               --dir ".codev/runs/${TICKET_KEY}" || true
           fi
 
-      - name: Execute Codev Workflow
+      - name: Execute Follow-Up Command
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
@@ -174,71 +441,35 @@ jobs:
           RESUME_ACTION: ${{ inputs.resume_action }}
           REVISION_NOTES: ${{ inputs.revision_notes }}
           DRY_RUN: ${{ inputs.dry_run }}
-          AUTO_APPROVE: ${{ inputs.auto_approve }}
-          BASE_BRANCH: ${{ inputs.base_branch || github.event.repository.default_branch || 'main' }}
           ISSUE_NUMBER: ${{ inputs.issue_number }}
           IS_PR: ${{ inputs.is_pr }}
           COMMENT_BODY: ${{ inputs.comment_body }}
           ACTOR: ${{ github.actor }}
         run: |
           CMD_PREFIX="codev"
-          if [ -x ".venv/bin/codev" ]; then
-            CMD_PREFIX=".venv/bin/codev"
-          fi
+          if [ -x ".venv/bin/codev" ]; then CMD_PREFIX=".venv/bin/codev"; fi
 
           EXTRA_ARGS=""
           if [ "$DRY_RUN" = "true" ]; then EXTRA_ARGS="$EXTRA_ARGS --dry-run"; fi
-          if [ "$AUTO_APPROVE" = "true" ]; then EXTRA_ARGS="$EXTRA_ARGS --auto-approve"; fi
 
           if [ "$MODE" = "comment" ]; then
             PR_FLAG=""
             if [ "$IS_PR" = "true" ]; then PR_FLAG="--is-pr"; fi
-            APPROVE_FLAG=""
-            if [ "$AUTO_APPROVE" = "true" ]; then APPROVE_FLAG="--auto-approve"; fi
             $CMD_PREFIX handle-comment \
               --comment "$COMMENT_BODY" \
               --issue-number "$ISSUE_NUMBER" \
               --actor "$ACTOR" \
               --github-repo "${{ github.repository }}" \
               --ticket-hint "$TICKET_KEY" \
-              $PR_FLAG \
-              $APPROVE_FLAG
-          elif [ "$MODE" = "resume" ]; then
-            $CMD_PREFIX resume "$TICKET_KEY" \
-              --action "$RESUME_ACTION" \
-              --notes "$REVISION_NOTES" \
-              --actor "$ACTOR"
+              $PR_FLAG
           elif [ "$MODE" = "fix-pr" ]; then
             $CMD_PREFIX fix-pr "$ISSUE_NUMBER" \
               --github-repo "${{ github.repository }}" \
               --ticket-key "${TICKET_KEY:-PR-$ISSUE_NUMBER}" \
               $EXTRA_ARGS
           else
-            ISSUE_OPT=""
-            if [ "$ISSUE_NUMBER" != "0" ]; then ISSUE_OPT="--issue-number $ISSUE_NUMBER"; fi
-            $CMD_PREFIX run "$TICKET_KEY" \
-              --actor "$ACTOR" \
-              --github-repo "${{ github.repository }}" \
-              --base-branch "$BASE_BRANCH" \
-              $ISSUE_OPT \
-              $EXTRA_ARGS
+            $CMD_PREFIX resume "$TICKET_KEY" \
+              --action "$RESUME_ACTION" \
+              --notes "$REVISION_NOTES" \
+              --actor "$ACTOR"
           fi
-
-      - name: Publish Plan & Run Report to GitHub Step Summary
-        if: always()
-        run: |
-          for f in .codev/runs/*/plan.md .codev/runs/*/run-report.md .codev/runs/*/stuck-report.md; do
-            if [ -f "$f" ]; then
-              cat "$f" >> "$GITHUB_STEP_SUMMARY"
-              echo "" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
-
-      - name: Upload Plan, Checkpoint, and Run Report Artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: codev-artifacts-${{ steps.meta.outputs.ticket_key || github.run_id }}
-          path: .codev/runs/${{ steps.meta.outputs.ticket_key }}
-          if-no-files-found: ignore
-          retention-days: 14

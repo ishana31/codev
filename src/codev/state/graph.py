@@ -45,6 +45,8 @@ class CodevGraphState(TypedDict, total=False):
     status_reason: str
     dry_run: bool
     auto_approve_plan: bool
+    force_plan_pause: bool
+    post_plan_to_jira: bool
     plan_approved: bool
     human_revision_notes: str
     trigger_actor: str
@@ -304,17 +306,20 @@ def build_codev_state_graph(ctx: CodevPipelineContext) -> Any:
 
     def human_plan_gate(state: CodevGraphState) -> CodevGraphState:
         plan = ExecutionPlan.model_validate(state["plan_dict"])
-        require_approval = ctx.config.workflow.require_plan_approval and not state.get(
-            "auto_approve_plan", False
+        require_approval = bool(state.get("force_plan_pause", False)) or (
+            ctx.config.workflow.require_plan_approval and not state.get("auto_approve_plan", False)
         )
-        already_approved = bool(state.get("plan_approved", False))
+        already_approved = bool(state.get("plan_approved", False)) and not state.get(
+            "force_plan_pause", False
+        )
 
         if require_approval and not already_approved:
             actor_hint = state.get("trigger_actor") or "the workflow requester"
             gate_comment = (
                 f"{plan.to_markdown()}\n---\n"
                 f"⏸️ **Awaiting Plan Review** (requested by @{actor_hint})\n"
-                f"- Reply `/factory approve {plan.ticket_key}` to start implementation.\n"
+                f"- Approve the **`codev-plan-approval`** deployment gate in GitHub Actions, OR\n"
+                f"- Reply `/factory approve {plan.ticket_key}` to start implementation, OR\n"
                 f"- Reply `/factory revise <feedback>` to adjust the plan."
             )
             issue_num = state.get("trigger_issue_number")
@@ -329,8 +334,19 @@ def build_codev_state_graph(ctx: CodevPipelineContext) -> Any:
                     issue_num,
                     gate_comment,
                 )
+            should_post_jira = bool(
+                ctx.config.workflow.post_plan_to_jira or state.get("post_plan_to_jira", False)
+            )
+            if should_post_jira and not state.get("dry_run") and ctx.jira is not None:
+                ctx.jira.post_comment(
+                    plan.ticket_key,
+                    f"📋 **Codev Implementation Plan Ready for Review (`{plan.ticket_key}`)**\n\n"
+                    f"{plan.to_markdown()}\n"
+                    f"Approve the plan in GitHub Actions to begin implementation.",
+                )
             updates: CodevGraphState = {
                 **state,
+                "force_plan_pause": False,
                 "status": "WAITING_FOR_PLAN_APPROVAL",
                 "status_reason": "Paused cleanly awaiting human review of plan.md.",
                 "last_good_stage": "human_plan_gate",
@@ -418,6 +434,8 @@ class CodevOrchestrator:
         *,
         dry_run: bool = False,
         auto_approve_plan: bool = False,
+        plan_only: bool = False,
+        post_plan_to_jira: bool = False,
         trigger_actor: str = "",
         github_repo: str = "",
         trigger_issue_number: int | None = None,
@@ -430,8 +448,10 @@ class CodevOrchestrator:
             "status": "INITIALIZED",
             "status_reason": "",
             "dry_run": dry_run,
-            "auto_approve_plan": auto_approve_plan,
-            "plan_approved": auto_approve_plan,
+            "auto_approve_plan": auto_approve_plan and not plan_only,
+            "force_plan_pause": plan_only,
+            "post_plan_to_jira": post_plan_to_jira,
+            "plan_approved": auto_approve_plan and not plan_only,
             "trigger_actor": trigger_actor,
             "github_repo": github_repo,
             "trigger_issue_number": trigger_issue_number,
@@ -448,6 +468,7 @@ class CodevOrchestrator:
         action: Literal["approve", "revise", "retry"] = "approve",
         actor: str = "",
         revision_notes: str = "",
+        trusted_env_approval: bool = False,
     ) -> CodevGraphState:
         key = ticket_key.strip().upper()
         saved = self.ctx.checkpoints.load(key)
@@ -458,9 +479,14 @@ class CodevOrchestrator:
         if state.get("ledger_dict"):
             self.ctx.ledger.restore_from_dict(state["ledger_dict"])
 
-        # Verify actor authorization on approve/revise
+        # Verify actor authorization on approve/revise (unless already enforced by GitHub Environment gate)
         expected_triggerer = state.get("trigger_actor", "").strip()
-        if action in {"approve", "revise"} and expected_triggerer and actor:
+        if (
+            not trusted_env_approval
+            and action in {"approve", "revise"}
+            and expected_triggerer
+            and actor
+        ):
             authorized = actor.lower() == expected_triggerer.lower()
             if (
                 not authorized

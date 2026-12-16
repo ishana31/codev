@@ -344,9 +344,15 @@
           "type": "array"
         },
         "require_plan_approval": {
-          "default": false,
-          "description": "If true, pause after writing plan.md until triggerer approves; false runs end-to-end in one job.",
+          "default": true,
+          "description": "Pause after writing plan.md until approved via GitHub Environment gate or /factory approve.",
           "title": "Require Plan Approval",
+          "type": "boolean"
+        },
+        "post_plan_to_jira": {
+          "default": false,
+          "description": "Post the generated implementation plan as a Jira comment while awaiting approval.",
+          "title": "Post Plan To Jira",
           "type": "boolean"
         },
         "ambiguity_threshold": {
